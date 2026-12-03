@@ -264,7 +264,15 @@ def hold_reason(reason: str) -> str:
         return "sealed"
     if "redact" in text:
         return "redactor"
-    if "unavailable" in text or "failed" in text or "unreachable" in text:
+    # The engine's own wording for "the rule allowed a substrate and none
+    # answered" says "no permitted substrate is available": without this line
+    # a local model that is switched off was counted as a missing rule.
+    if (
+        "substrate is available" in text
+        or "unavailable" in text
+        or "failed" in text
+        or "unreachable" in text
+    ):
         return "unavailable"
     return "no_rule"
 

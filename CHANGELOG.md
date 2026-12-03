@@ -33,6 +33,9 @@ Notable changes to this project. Format based on
 
 ### Fixed
 
+- **A hold because the local model is off is counted as that.** The report and
+  the metrics filed it under "no rule", which sends whoever reads them to the
+  policy when the thing to do is start the model.
 - **Two ledgers on one file no longer fork the chain.** Every `Ledger` in a
   process now shares one head per file, and re-reads it when another process
   has appended.
