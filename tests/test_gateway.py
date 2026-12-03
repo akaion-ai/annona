@@ -393,3 +393,17 @@ def test_pushing_a_report_sends_numbers_and_the_key_and_nothing_else(gateway, mo
         sent["json"]["machine"] == "mac-test" and sent["json"]["report"]["totals"]["kept_in"] == 1
     )
     assert CF not in json.dumps(sent["json"])
+
+
+def test_a_local_model_that_is_off_is_not_reported_as_a_missing_rule():
+    from runner.audit.metrics import hold_reason
+
+    off = "no permitted substrate is available, and the rule holds rather than downgrades"
+    assert hold_reason(off) == "unavailable"
+    assert (
+        hold_reason("no rule covers class restricted, and the policy is default-deny") == "no_rule"
+    )
+    assert (
+        hold_reason("no permitted substrate is available and this material is sealed: x")
+        == "sealed"
+    )
