@@ -386,6 +386,13 @@ def _parse_redaction(raw: Mapping[str, Any]) -> RedactionPolicy:
     if not raw:
         return RedactionPolicy()
 
+    if "classify" in raw:
+        raise PolicyError(
+            "redaction.classify is not a setting: nothing ever read it, so a "
+            "policy that sets it promises a classification that does not happen. "
+            "Remove the key."
+        )
+
     provider = str(raw.get("provider", "") or "")
     labels: dict[str, SensitivityClass] = {}
     for label, value in _require_mapping(raw.get("labels"), "redaction.labels").items():
@@ -419,7 +426,6 @@ def _parse_redaction(raw: Mapping[str, Any]) -> RedactionPolicy:
         timeout=float(raw.get("timeout", 15.0)),
         labels=labels,
         default_label_class=default_class,
-        classify=bool(raw.get("classify", False)),
         on_error=on_error,
         floor=floor,
     )

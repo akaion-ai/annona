@@ -126,7 +126,6 @@ class RedactionPolicy:
     timeout: float = 15.0
     labels: Mapping[str, SensitivityClass] = field(default_factory=dict)
     default_label_class: SensitivityClass = SensitivityClass.INTERNAL
-    classify: bool = False
     on_error: str = "hold"
     floor: SensitivityClass = SensitivityClass.PUBLIC
     """The lowest class redacted material may be reclassified to.
