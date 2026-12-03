@@ -1,0 +1,33 @@
+name: org installers
+
+on:
+  push:
+    paths: ["deploy/org/**", ".github/workflows/org-installers.yml"]
+  pull_request:
+    paths: ["deploy/org/**", ".github/workflows/org-installers.yml"]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse (Windows PowerShell 5.1, what the PCs have)
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("deploy/org/install/install-annona.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          Write-Host "parse ok"
+      - name: PSScriptAnalyzer (errors only)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path deploy/org/install/install-annona.ps1 -Severity Error
+          $r | Format-Table
+          if ($r) { exit 1 }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: zsh -n deploy/org/install/install-annona.sh
