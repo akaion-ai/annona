@@ -6,7 +6,25 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-03
+
 ### Added
+
+- **One policy per organisation, on every machine.** `annona policy pull
+  <https-url>` downloads the organisation's policy with its key (`--key`,
+  `ANNONA_ORG_KEY` or `org.key`), validates it and only then replaces
+  `policy.yaml` atomically, keeping the previous one as `policy.yaml.prev`. A
+  broken policy never lands. `machine.yaml` (`local_model: ...`) sets the local
+  model per machine. Installers for Windows (per user, no admin) and macOS are
+  in `deploy/org/`.
+
+- **Folders marked by a file.** A class can list `markers:` (for example
+  `.riservato`): a path is in that class when its folder or any folder above it
+  holds the marker. Nobody has to edit the policy to protect a folder.
+
+- **Windows paths.** `C:\…`, `C:/…` and `\\server\share\…` are matched
+  case-insensitively, in tool arguments and in free text; a `/**/x/**` pattern
+  matches on any drive or share.
 
 - **Claude Code goes through the perimeter.** The daemon now answers
   `POST /v1/messages`, so a developer points Claude Code at it with
@@ -18,6 +36,21 @@ Notable changes to this project. Format based on
   One Claude Code session is one run, so it stays as sensitive as what it has
   touched even after `/compact`. A team policy to start from is in
   `examples/claude-code/policy.yaml`.
+
+- **Pasted images and PDFs are read before they are placed.** A screenshot
+  sent through the gateway is read on the machine (OCR; the text layer of a
+  PDF) and what is written on it is classified like any other text: a customer
+  list in a screenshot stays in, a screenshot of a dialog goes out. One that
+  could not be read — no OCR installed, an image by URL, a scanned PDF — takes
+  the class the policy names in `media.unread`; without that line it crosses
+  unclassified, as before. OCR needs `tesseract` and `pytesseract`
+  (`pip install 'annona[formats]'`); only the language packs that are installed
+  are asked for, so a machine with English alone no longer fails every read.
+
+- **`annona doctor` checks a cloud substrate by its credential.** A `vertex` or
+  `bedrock` substrate was probed like a local runtime and always reported as
+  down. It is now reported up when this machine holds a credential for it, and
+  otherwise says which sign-in is missing.
 
 - **A team report.** `annona report` (and `GET /api/kernel/report`) reads the
   ledger and says, per person, how many requests went outside, stayed in or

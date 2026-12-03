@@ -407,3 +407,67 @@ def test_a_local_model_that_is_off_is_not_reported_as_a_missing_rule():
         hold_reason("no permitted substrate is available and this material is sealed: x")
         == "sealed"
     )
+
+
+# ── Pasted images ─────────────────────────────────────────────────────────────
+
+
+def picture(data: str) -> dict:
+    """A request with one pasted image, the way Claude Code sends a screenshot."""
+    import base64
+
+    encoded = base64.b64encode(data.encode()).decode()
+    source = {"type": "base64", "media_type": "image/png", "data": encoded}
+    return ask("what does this show?") | {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "source": source},
+                    {"type": "text", "text": "what does this show?"},
+                ],
+            }
+        ]
+    }
+
+
+def test_a_tax_code_inside_a_screenshot_keeps_the_request_in(gateway, monkeypatch):
+    monkeypatch.setattr("runner.gateway_api.ocr_image", lambda path, opts: (f"Cliente {CF}", ""))
+    client = gateway(policy())
+
+    answer = client.post("/v1/messages", json=picture("a screenshot of the customer list"))
+
+    assert answer.status_code == 200
+    assert answer.headers["x-annona-substrate"] == "local-gpu"
+    assert gateway.sent == [], "the screenshot must not reach Claude"
+
+
+def test_a_screenshot_with_nothing_sensitive_still_reaches_claude(gateway, monkeypatch):
+    monkeypatch.setattr("runner.gateway_api.ocr_image", lambda path, opts: ("Save  Cancel", ""))
+    client = gateway(policy() | {"media": {"unread": "restricted"}})
+
+    answer = client.post("/v1/messages", json=picture("a screenshot of a dialog"))
+
+    assert answer.headers["x-annona-substrate"] == "frontier"
+    assert len(gateway.sent) == 1
+
+
+def test_an_image_nobody_could_read_takes_the_class_the_policy_names(gateway, monkeypatch):
+    monkeypatch.setattr("runner.gateway_api.ocr_image", lambda path, opts: ("", "no OCR here"))
+
+    strict = gateway(policy() | {"media": {"unread": "restricted"}})
+    kept = strict.post("/v1/messages", json=picture("unreadable, strict policy"))
+    assert kept.headers["x-annona-substrate"] == "local-gpu"
+    assert gateway.sent == []
+
+    silent = gateway(policy())
+    crossed = silent.post("/v1/messages", json=picture("unreadable, policy says nothing"))
+    assert crossed.headers["x-annona-substrate"] == "frontier", "unchanged without media.unread"
+
+
+def test_a_misspelt_media_setting_is_refused_not_ignored(gateway):
+    client = gateway(policy() | {"media": {"unred": "restricted"}})
+
+    answer = client.post("/v1/messages", json=ask("hello"))
+
+    assert answer.status_code == 503 and "media" in answer.json()["error"]["message"]

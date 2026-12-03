@@ -1,0 +1,140 @@
+# Annona — policy di esempio per un'organizzazione (PMI, PC Windows).
+#
+# Un punto di partenza. Le righe segnate
+# «DA CONFERMARE» si chiudono con il titolare nella mappa del materiale (passo 1)
+# e vanno firmate (passo 2) prima del pilota.
+#
+# Questo file è unico: lo distribuisce il server dell'organizzazione con la sua
+# chiave e ogni PC lo scarica da solo (`annona policy pull`). Su un PC cambia
+# solo il modello locale, in %USERPROFILE%\.annona\machine.yaml.
+#
+# Come si segna una cartella senza toccare questo file (anche su un disco di rete):
+#   un file vuoto chiamato .riservato  → cartella e contenuto riservati: restano sul PC
+#   un file vuoto chiamato .interno    → interni
+#
+# Se una sessione finisce in locale e non è chiaro perché:  annona why <passo>
+# La cura è una sessione nuova.
+
+version: 1
+default: deny
+
+classes:
+
+  # ── Non esce mai dal PC. Modello locale, oppure si ferma. ────────────────────
+  restricted:
+    markers: [.riservato]
+    paths:
+      # Credenziali e chiavi, su Windows e altrove.
+      - /**/.env
+      - /**/*.pem
+      - /**/*.pfx
+      - /**/*.p12
+      - /**/*.kdbx                         # archivi di password
+      - C:/Users/*/.ssh/**
+      - C:/Users/*/AppData/Roaming/gcloud/**
+      - ~/.ssh/**
+      - ~/.annona/org.key
+
+      # Cartelle che per convenzione contengono dati di persone o contratti.
+      # DA CONFERMARE: nomi e dischi veri di l'organizzazione.
+      - /**/Riservato/**
+      - /**/Personale/**
+      - /**/Paghe/**
+      - /**/Buste paga/**
+      - /**/Contratti/**
+      - /**/Clienti/*/Documenti/**
+    patterns:
+      - '[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]'          # codice fiscale
+      - '\bIT\d{2}[A-Z]\d{10}[0-9A-Z]{12}\b'               # IBAN
+      - '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+      - '\bsk-ant-[A-Za-z0-9_-]{20,}'
+      - '\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36,}\b'
+      - '\bAKIA[0-9A-Z]{16}\b'
+
+  # ── Non va negli Stati Uniti. Oggi resta sul PC; in Europa quando c'è il ─────
+  # ── progetto Google di l'organizzazione (vedi substrates). ────────────────────
+  internal:
+    markers: [.interno]
+    paths:
+      # DA CONFERMARE: offerte, commesse e numeri aziendali.
+      - /**/Offerte/**
+      - /**/Preventivi/**
+      - /**/Commesse/**
+      - /**/Amministrazione/**
+      - /**/Bilanci/**
+
+  # ── Tutto il resto: domande generali, codice, documentazione pubblica. ───────
+  public:
+    default: true
+
+substrates:
+  - id: local-gpu
+    kind: ollama
+    endpoint: http://localhost:11434
+    model: qwen2.5:3b              # per PC da 8 GB; con 16 GB o più machine.yaml mette qwen2.5:7b
+    jurisdiction: on-prem
+    max_class: restricted
+    tools: true
+    context_window: 32768
+    cost_per_mtok: 0.0
+    quality: 55
+    probe: true
+
+  # Il gradino europeo, spento finché l'organizzazione non ha un progetto Google
+  # suo in europe-west8 (profilo «Misto»). Per accenderlo: togliere i commenti,
+  # mettere il progetto, aggiungere vertex-eu a R-interno e R-pubblico.
+  # - id: vertex-eu
+  #   kind: vertex
+  #   endpoint: https://europe-west8-aiplatform.googleapis.com/v1/projects/<progetto>/locations/europe-west8
+  #   model: google/gemini-2.5-pro
+  #   jurisdiction: eu
+  #   max_class: internal
+  #   tools: true
+  #   quality: 92
+  #   cost_per_mtok: 5.0
+
+  - id: claude
+    kind: anthropic
+    # Nessuna chiave: passa il login Claude di chi lavora (piano Team: dati
+    # cifrati, non usati per addestrare). Il tetto: solo materiale pubblico.
+    jurisdiction: us
+    max_class: public
+    quality: 98
+    cost_per_mtok: 15.0
+
+rules:
+  - id: R-riservato
+    match: {class: restricted}
+    allow: [local-gpu]
+    on_unavailable: hold           # modello locale spento = si ferma; mai fuori
+
+  - id: R-interno
+    match: {class: internal}
+    allow: [local-gpu]
+    on_unavailable: hold
+
+  - id: R-pubblico
+    match: {class: public}
+    allow: [claude, local-gpu]
+    prefer: quality
+
+# Screenshot e PDF: letti sul PC e classificati come il testo. Quelli che non
+# si riescono a leggere sono trattati come riservati.
+media:
+  unread: restricted
+
+# Ogni richiesta porta l'email di chi lavora (la mette claude-annona): senza,
+# non passa. Così il report dice chi ha fatto cosa, in numeri.
+identity:
+  required: true
+  providers:
+    - kind: proxy
+      email_header: X-Forwarded-Email
+      groups_header: X-Forwarded-Groups
+      secret_env: ANNONA_PROXY_SECRET
+
+egress:
+  brief:
+    produced_by: local-gpu
+    max_tokens: 512
+    must_clear: true

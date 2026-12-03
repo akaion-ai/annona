@@ -142,6 +142,13 @@ def policy_show(path: Path = typer.Option(None, "--path", "-p")):
     if policy.tools.deny_paths:
         console.print(f"\n[red]Never, for any tool:[/red] {', '.join(policy.tools.deny_paths)}")
 
+    for klass, spec in sorted(policy.classes.items(), reverse=True):
+        if spec.markers:
+            console.print(
+                f"[magenta]{klass.label}[/magenta] wherever a folder holds: "
+                f"{escape(', '.join(spec.markers))}"
+            )
+
 
 @policy_app.command("validate")
 def policy_validate(path: Path = typer.Option(None, "--path", "-p")):
@@ -152,6 +159,96 @@ def policy_validate(path: Path = typer.Option(None, "--path", "-p")):
         f"   {len(policy.classes)} classes · {len(policy.substrates)} substrates · "
         f"{len(policy.rules)} rules · default class: {policy.default_class.label}"
     )
+
+
+@policy_app.command("pull")
+def policy_pull(
+    url: str = typer.Argument(..., help="Where the organisation publishes its policy (https)"),
+    key: str = typer.Option(
+        None, "--key", envvar="ANNONA_ORG_KEY", help="Organisation key (else <home>/org.key)"
+    ),
+    path: Path = typer.Option(None, "--path", "-p", help="Policy file to replace"),
+):
+    """Fetch the organisation's policy, and install it only if it is valid.
+
+    One central file for every PC in the firm. The current policy is replaced
+    atomically and kept as ``policy.yaml.prev``; a download that fails or a
+    document that does not validate leaves it exactly as it was, because a PC
+    with no policy is a PC that refuses everything and a PC with half of one is
+    worse. ``<home>/machine.yaml`` may say ``local_model: <name>``: every Ollama
+    substrate then uses it, so the same policy fits a laptop with 16 GB and a
+    workstation with 64.
+    """
+    import os
+    import tempfile
+
+    import httpx
+    import yaml
+
+    from runner.policy.fingerprint import policy_fingerprint
+    from runner.policy.models import normalise_endpoint
+
+    home = policy_path().parent
+    target = Path(path) if path else policy_path()
+
+    def fail(message: str) -> typer.Exit:
+        console.print(f"❌ [red]{escape(message)}[/red] — the current policy is unchanged.")
+        return typer.Exit(1)
+
+    try:
+        normalise_endpoint(url)
+    except ValueError as exc:
+        raise fail(str(exc)) from exc
+    if not key:
+        key_file = home / "org.key"
+        key = key_file.read_text(encoding="utf-8").strip() if key_file.is_file() else ""
+    if not key:
+        raise fail(f"no organisation key: pass --key, set ANNONA_ORG_KEY or write {home}/org.key")
+
+    try:
+        answer = httpx.get(url, headers={"X-Annona-Key": key}, timeout=30)
+        answer.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise fail(f"could not download the policy: {exc}") from exc
+    text = answer.text
+
+    machine = home / "machine.yaml"
+    if machine.is_file():
+        try:
+            local_model = (yaml.safe_load(machine.read_text(encoding="utf-8")) or {}).get(
+                "local_model"
+            )
+            document = yaml.safe_load(text)
+        except (yaml.YAMLError, AttributeError) as exc:
+            raise fail(f"{machine} or the downloaded policy is not valid YAML: {exc}") from exc
+        if local_model and isinstance(document, dict):
+            for sub in document.get("substrates") or []:
+                if isinstance(sub, dict) and str(sub.get("kind", "")).lower() == "ollama":
+                    sub["model"] = str(local_model)
+            text = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".policy-pull-", suffix=".yaml")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    try:
+        new = policy_fingerprint(load_policy(tmp))
+    except PolicyError as exc:
+        os.unlink(tmp)
+        raise fail(f"the downloaded policy is not valid: {exc}") from exc
+
+    try:
+        old = policy_fingerprint(load_policy(target))
+    except PolicyError:
+        old = ""
+    if new == old:
+        os.unlink(tmp)
+        console.print(f"✅ policy unchanged · fingerprint {new}")
+        return
+    if target.exists():
+        target.with_name(target.name + ".prev").write_bytes(target.read_bytes())
+    os.replace(tmp, target)
+    console.print(f"✅ [green]policy changed[/green] · fingerprint {new} → {target}")
 
 
 @policy_app.command("test")

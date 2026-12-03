@@ -170,11 +170,13 @@ def ocr_image(path: Path, opts: ReadOptions) -> tuple[str, str]:
         )
 
     try:
+        # Italian first, then English: this runs on machines whose documents
+        # are Italian. Only the packs that are installed are asked for, because
+        # tesseract refuses the whole read when one of them is missing.
+        installed = set(pytesseract.get_languages(config=""))
+        langs = "+".join(lang for lang in ("ita", "eng") if lang in installed) or "eng"
         with Image.open(path) as image:
-            # Italian first, then English: this runs on machines whose documents
-            # are Italian, and tesseract falls back on its own if the pack is
-            # missing.
-            return pytesseract.image_to_string(image, lang="ita+eng"), ""
+            return pytesseract.image_to_string(image, lang=langs), ""
     except Exception as exc:  # noqa: BLE001 — OCR failing is not the read failing
         logger.debug(f"OCR failed on {path}: {exc}")
         return "", f"OCR failed: {exc}"
