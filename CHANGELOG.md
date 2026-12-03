@@ -6,7 +6,25 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+## [0.1.5] — 2026-12-03
+
 ### Added
+
+- **One policy per organisation, on every machine.** `annona policy pull
+  <https-url>` downloads the organisation's policy with its key (`--key`,
+  `ANNONA_ORG_KEY` or `org.key`), validates it and only then replaces
+  `policy.yaml` atomically, keeping the previous one as `policy.yaml.prev`. A
+  broken policy never lands. `machine.yaml` (`local_model: ...`) sets the local
+  model per machine. Installers for Windows (per user, no admin) and macOS are
+  in `deploy/org/`.
+
+- **Folders marked by a file.** A class can list `markers:` (for example
+  `.riservato`): a path is in that class when its folder or any folder above it
+  holds the marker. Nobody has to edit the policy to protect a folder.
+
+- **Windows paths.** `C:\…`, `C:/…` and `\\server\share\…` are matched
+  case-insensitively, in tool arguments and in free text; a `/**/x/**` pattern
+  matches on any drive or share.
 
 - **Claude Code goes through the perimeter.** The daemon now answers
   `POST /v1/messages`, so a developer points Claude Code at it with
