@@ -364,3 +364,32 @@ def test_the_daemon_serves_the_report_it_would_print(gateway):
 
     assert report["chain_ok"] and report["totals"]["outside"] == 1
     assert report["totals"]["tokens_out"] == 40
+
+
+def test_pushing_a_report_sends_numbers_and_the_key_and_nothing_else(gateway, monkeypatch):
+    import httpx as real
+    from typer.testing import CliRunner
+
+    from runner.cli import app
+
+    client = gateway(policy())
+    client.post("/v1/messages", json=ask(f"cliente {CF}"))
+    sent: dict = {}
+
+    def post(url, **kwargs):
+        sent.update(url=url, **kwargs)
+        return real.Response(204, request=real.Request("POST", url))
+
+    monkeypatch.setattr(real, "post", post)
+    monkeypatch.setenv("ANNONA_REPORT_KEY", "k1")
+
+    result = CliRunner().invoke(
+        app, ["report", "--push", "https://example.test/annona/reports", "--machine", "mac-test"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert sent["headers"] == {"X-Annona-Key": "k1"}
+    assert (
+        sent["json"]["machine"] == "mac-test" and sent["json"]["report"]["totals"]["kept_in"] == 1
+    )
+    assert CF not in json.dumps(sent["json"])

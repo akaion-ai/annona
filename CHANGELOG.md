@@ -24,6 +24,8 @@ Notable changes to this project. Format based on
   were held, and what they cost in tokens; `--html` writes one self-contained
   page to host anywhere. Requests forwarded to Anthropic now record the
   provider's own token counts, read from the stream as it passes.
+  `--push URL` sends the same numbers to a page that collects them from
+  several machines (key in `ANNONA_REPORT_KEY`); it is never a default.
 - **A local model is shown a request it can read.** Claude Code writes for a
   200k-token model; placed on a smaller substrate the request is trimmed to the
   file tools, a short note and the recent conversation. Placement is decided on

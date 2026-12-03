@@ -557,6 +557,12 @@ def report(
     days: int = typer.Option(7, "--days", "-d", help="How far back to look"),
     html: Path = typer.Option(None, "--html", help="Write a self-contained page to this file"),
     as_json: bool = typer.Option(False, "--json", help="Print the report as JSON"),
+    push: str = typer.Option(
+        None,
+        "--push",
+        help="Send the report to this URL (key in $ANNONA_REPORT_KEY). Numbers and names only",
+    ),
+    machine: str = typer.Option(None, "--machine", help="Name this machine reports as"),
     ledger: Path = typer.Option(None, "--ledger", "-l", help="Ledger file"),
 ):
     """📈 The team's week: who used it, what stayed in, what went out, what was held."""
@@ -579,6 +585,35 @@ def report(
         since=datetime.now(timezone.utc) - timedelta(days=days),
         chain_ok=verify_file(target).ok,
     )
+    if push:
+        # The one thing this command sends anywhere, and only when asked: the
+        # same numbers it prints. The ledger holds no material, so neither does
+        # this — but it does name people, which is why it is never a default.
+        import os
+        import socket
+
+        import httpx
+
+        key = os.environ.get("ANNONA_REPORT_KEY", "")
+        if not key:
+            console.print("[red]Set ANNONA_REPORT_KEY to push a report.[/red]")
+            raise typer.Exit(1)
+        name = machine or socket.gethostname().split(".")[0]
+        try:
+            answer = httpx.post(
+                push,
+                json={"machine": name, "days": days, "report": data},
+                headers={"X-Annona-Key": key},
+                timeout=20,
+            )
+            answer.raise_for_status()
+        except httpx.HTTPError as exc:
+            console.print(f"[red]The report was not accepted: {exc}[/red]")
+            raise typer.Exit(1) from exc
+        console.print(
+            f"📈 report for [cyan]{name}[/cyan] sent ({data['totals']['requests']} requests)"
+        )
+        return
     if html is not None:
         html.write_text(render_html(data), encoding="utf-8")
         console.print(f"📈 report written to [cyan]{html}[/cyan]")
