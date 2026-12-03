@@ -23,7 +23,7 @@ param(
   [Parameter(Mandatory)] [string]$Org,
   [string]$OrgKey,
   [string]$Server = "https://api.website.prod.akaion.com/api/v1",
-  [string]$AnnonaSpec = "annona[formats,anthropic]>=0.1.5",
+  [string]$AnnonaSpec = "annona[formats,anthropic,google]>=0.1.5",
   [string]$LocalModel,          # vuoto = scelto in base alla RAM
   [switch]$InstallClaudeCode,
   [switch]$Uninstall
