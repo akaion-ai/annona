@@ -1,0 +1,84 @@
+# Annona — Claude Code for a team. Copy to ~/.annona/policy.yaml (or
+# $ANNONA_HOME/policy.yaml on the shared machine), then: annona policy validate
+#
+# The stance, in one line: code goes to Claude; what is listed here stays in.
+# That is the opposite of the default policy, on purpose — a coding assistant
+# that may send nothing is not used, and people route around it.
+#
+# Three things to edit, marked EDIT. Everything else is a sane start.
+
+version: 1
+default: deny
+
+classes:
+  restricted:
+    paths:
+      # Secrets, wherever the repository is checked out.
+      - /**/.env
+      - /**/.env.*
+      - /**/*service-account*.json
+      - ~/.ssh/**
+      - ~/.gnupg/**
+      - ~/.aws/**
+      - ~/.config/gcloud/**
+      # EDIT 1 — the folders that hold client or personnel material.
+      # A session started inside one of them is restricted from its first turn.
+      - /**/clienti/**
+      - /**/paghe/**
+    patterns:
+      - '[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]'          # codice fiscale
+      - '\bIT\d{2}[A-Z]\d{10}[0-9A-Z]{12}\b'               # IBAN
+      - '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+      - '\bsk-ant-[A-Za-z0-9_-]{20,}'                      # provider keys
+      - '\bAIza[0-9A-Za-z_-]{35}\b'
+      - '\bgh[pousr]_[A-Za-z0-9]{36,}\b'
+      - '\b[sr]k_live_[0-9A-Za-z]{20,}\b'
+      # EDIT 2 — names that must never leave: client codenames, order numbers.
+      # - '(?i)progetto[\s_-]*orione'
+  internal: {}
+  public:
+    default: true
+
+substrates:
+  - id: local-gpu
+    kind: ollama
+    endpoint: http://localhost:11434
+    model: qwen2.5:14b            # EDIT 3 — the model this machine actually runs
+    jurisdiction: on-prem
+    max_class: restricted
+    tools: true
+    context_window: 32768
+    quality: 60
+    probe: true
+  - id: claude
+    kind: anthropic
+    # No key here: each developer's own Claude login is forwarded as it is.
+    # To bill one company key instead, set api_key_env and export it on the
+    # machine that runs Annona.
+    jurisdiction: us
+    max_class: public
+    quality: 98
+
+rules:
+  - id: R-riservato
+    match: {class: restricted}
+    allow: [local-gpu]
+    on_unavailable: hold
+  - id: R-interno
+    match: {class: internal}
+    allow: [local-gpu]
+    on_unavailable: hold
+  - id: R-codice
+    match: {class: public}
+    allow: [claude]
+    prefer: quality
+
+# On a shared machine, say who is asking. Each developer sends two headers
+# (ANTHROPIC_CUSTOM_HEADERS); the secret is exported where Annona runs.
+# identity:
+#   required: true
+#   providers:
+#     - kind: proxy
+#       email_header: X-Forwarded-Email
+#       groups_header: X-Forwarded-Groups
+#       secret_env: ANNONA_PROXY_SECRET

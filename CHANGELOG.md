@@ -6,6 +6,25 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Code goes through the perimeter.** The daemon now answers
+  `POST /v1/messages`, so a developer points Claude Code at it with
+  `ANTHROPIC_BASE_URL` and every request is classified, placed and recorded like
+  any other step. Ordinary code is forwarded to Anthropic byte for byte (caching
+  and thinking keep working, and a developer's own Claude login is forwarded
+  when the substrate has no key); restricted material is answered by the local
+  model; with nothing permitted the request is held with a 403 that says why.
+  One Claude Code session is one run, so it stays as sensitive as what it has
+  touched even after `/compact`. A team policy to start from is in
+  `examples/claude-code/policy.yaml`.
+
+### Fixed
+
+- **Two ledgers on one file no longer fork the chain.** Every `Ledger` in a
+  process now shares one head per file, and re-reads it when another process
+  has appended.
+
 ## [0.1.4] — 2026-11-01
 
 Everything Enzo Iodice found testing 0.1.3 from PyPI on Linux (#37–#43), fixed;

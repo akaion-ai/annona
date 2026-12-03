@@ -265,6 +265,20 @@ def verify_file(path: str | Path) -> VerificationResult:
     return VerificationResult(ok=True, entries=count)
 
 
+@dataclass
+class _Chain:
+    """Where one ledger file stands: its lock, its head, and its size on disk."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    seq: int = 0
+    prev: str = GENESIS_PREV
+    size: int = -1
+
+
+_CHAINS: dict[str, _Chain] = {}
+_CHAINS_LOCK = threading.Lock()
+
+
 class Ledger:
     """Appends decisions to a chain on disk.
 
@@ -292,8 +306,15 @@ class Ledger:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._run_id = run_id or uuid.uuid4().hex[:12]
         self._fsync = fsync
-        self._lock = threading.Lock()
-        self._seq, self._prev = self._resume()
+        # One chain per file, shared by every Ledger in the process: the gateway
+        # opens one per session, and two instances each holding their own head
+        # would append two entries with the same predecessor.
+        with _CHAINS_LOCK:
+            self._chain = _CHAINS.setdefault(str(self._path.resolve()), _Chain())
+        # Read now, not at the first append: a ledger that cannot be read must
+        # refuse to open, before anything is decided on top of it.
+        with self._chain.lock:
+            self._head()
 
     # ── Introspection ─────────────────────────────────────────────────────────
 
@@ -308,7 +329,21 @@ class Ledger:
     @property
     def head(self) -> str:
         """Hash of the last entry — the value worth anchoring externally."""
-        return self._prev
+        with self._chain.lock:
+            return self._head()[1]
+
+    def _head(self) -> tuple[int, str]:
+        """The chain's head, re-read when the file is not the size we left it.
+
+        Call with the chain's lock held. The size check is what notices another
+        process (the CLI, a second daemon) having appended in the meantime.
+        """
+        chain = self._chain
+        size = self._path.stat().st_size if self._path.exists() else 0
+        if size != chain.size:
+            chain.seq, chain.prev = self._resume()
+            chain.size = size
+        return chain.seq, chain.prev
 
     def _resume(self) -> tuple[int, str]:
         """Continue an existing chain, or start one.
@@ -348,8 +383,9 @@ class Ledger:
             METRICS.inc(
                 "annona_holds_total", reason=hold_reason(str((detail or {}).get("reason", "")))
             )
-        with self._lock:
-            seq = self._seq + 1
+        with self._chain.lock:
+            last, prev = self._head()
+            seq = last + 1
             entry = LedgerEntry(
                 seq=seq,
                 ts=datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -362,7 +398,7 @@ class Ledger:
                 rule_id=rule_id,
                 payload_digest=digest(payload) if payload else "",
                 detail=dict(detail or {}),
-                prev=self._prev,
+                prev=prev,
                 subject=self._subject.id,
                 groups=self._subject.groups,
             ).sealed()
@@ -373,7 +409,9 @@ class Ledger:
                 if self._fsync:
                     os.fsync(handle.fileno())
 
-            self._seq, self._prev = seq, entry.hash
+            chain = self._chain
+            chain.seq, chain.prev = seq, entry.hash
+            chain.size = self._path.stat().st_size
             return entry.step_id
 
     # ── Reading ───────────────────────────────────────────────────────────────

@@ -46,6 +46,7 @@ from runner.services.host import sample as sample_host
 from .auth import AuthManager
 from .brain.manager import BrainManager
 from .brain.models import Note
+from .gateway_api import gateway_router
 from .kernel_api import kernel_router
 from .link import read_inbox
 from .pairing import LOCAL_ORIGINS, PairedOriginMiddleware, is_this_machine
@@ -127,6 +128,9 @@ def create_app(
     # something. Registered before the static mount at "/", which swallows
     # anything registered after it.
     app.include_router(kernel_router(executor))
+    # Claude Code's way in (ANTHROPIC_BASE_URL): every request it makes is a
+    # step, placed and recorded like the kernel's own.
+    app.include_router(gateway_router())
 
     _auth = auth or AuthManager()
 
