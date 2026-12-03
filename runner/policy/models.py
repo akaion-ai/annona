@@ -472,6 +472,20 @@ class IdentityPolicy:
     providers: tuple[IdentityProvider, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class MediaPolicy:
+    """What an image or a document the perimeter could not read is worth.
+
+    Pasted images and PDFs are read locally (OCR, the text layer) and their
+    text is classified like any other. ``unread`` is the class of the ones that
+    could not be read — no OCR on this machine, an image fetched by URL, a
+    format nobody opens. ``None`` keeps the historical behaviour: they cross
+    unclassified, and the gateway says so in its notes.
+    """
+
+    unread: SensitivityClass | None = None
+
+
 SUBJECT_IN_PATH = "${subject}"
 _SAFE_SUBJECT = re.compile(r"[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*")
 
@@ -537,6 +551,7 @@ class Policy:
     identity: IdentityPolicy = field(default_factory=IdentityPolicy)
     groups: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """Group name → members, as ids or globs (``*@legal.acme.it``)."""
+    media: MediaPolicy = field(default_factory=MediaPolicy)
 
     # ── Subjects ──────────────────────────────────────────────────────────────
 

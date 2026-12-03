@@ -27,6 +27,7 @@ from runner.policy.models import (
     IdentityPolicy,
     IdentityProvider,
     LinkPolicy,
+    MediaPolicy,
     MemoryPolicy,
     Policy,
     Rule,
@@ -436,6 +437,19 @@ AKAION_JWKS = (
 )
 
 
+def _parse_media(raw: Mapping[str, Any]) -> MediaPolicy:
+    """Parse ``media:``. One key, so a typo is refused rather than ignored."""
+    unknown = set(raw) - {"unread"}
+    if unknown:
+        raise PolicyError(f"media has unknown keys: {', '.join(sorted(unknown))}")
+    if raw.get("unread") is None:
+        return MediaPolicy()
+    try:
+        return MediaPolicy(unread=SensitivityClass.parse(raw["unread"]))
+    except ValueError as exc:
+        raise PolicyError(f"media.unread: {exc}") from exc
+
+
 def _parse_identity(raw: Mapping[str, Any]) -> IdentityPolicy:
     """Parse ``identity:``. Every provider is complete or the policy is refused."""
     providers: list[IdentityProvider] = []
@@ -558,6 +572,7 @@ def parse_policy(document: Mapping[str, Any], *, source: str = "<memory>") -> Po
         source=source,
         identity=_parse_identity(_require_mapping(document.get("identity"), "identity")),
         groups=_parse_groups(_require_mapping(document.get("groups"), "groups")),
+        media=_parse_media(_require_mapping(document.get("media"), "media")),
     )
 
     # A rule cannot ask for an action the deployment cannot perform. Discovering

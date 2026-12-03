@@ -19,6 +19,16 @@ Notable changes to this project. Format based on
   touched even after `/compact`. A team policy to start from is in
   `examples/claude-code/policy.yaml`.
 
+- **Pasted images and PDFs are read before they are placed.** A screenshot
+  sent through the gateway is read on the machine (OCR; the text layer of a
+  PDF) and what is written on it is classified like any other text: a customer
+  list in a screenshot stays in, a screenshot of a dialog goes out. One that
+  could not be read — no OCR installed, an image by URL, a scanned PDF — takes
+  the class the policy names in `media.unread`; without that line it crosses
+  unclassified, as before. OCR needs `tesseract` and `pytesseract`
+  (`pip install 'annona[formats]'`); only the language packs that are installed
+  are asked for, so a machine with English alone no longer fails every read.
+
 - **A team report.** `annona report` (and `GET /api/kernel/report`) reads the
   ledger and says, per person, how many requests went outside, stayed in or
   were held, and what they cost in tokens; `--html` writes one self-contained

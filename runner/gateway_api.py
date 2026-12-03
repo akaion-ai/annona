@@ -22,7 +22,10 @@ sensitive as the material it once carried.
 
 Known limits, stated rather than discovered:
 
-- Pasted images cross unclassified: the classifier reads text and paths.
+- Pasted images and PDFs are read here, on this machine, before placement:
+  the text in them (OCR, the text layer) is classified like any other text.
+  One that could not be read takes the class the policy names in
+  ``media.unread``; with no such line it crosses unclassified, as before.
 - Only ``kind: anthropic`` is passed through verbatim; Claude on Vertex or
   Bedrock is served through the translation.
 - ``/v1/messages/count_tokens`` is deliberately absent — counting tokens at the
@@ -32,15 +35,20 @@ Known limits, stated rather than discovered:
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -71,6 +79,8 @@ from runner.policy.loader import PolicyError, default_policy, load_policy
 from runner.policy.models import Policy, Substrate
 from runner.services.enforcement import Enforcement, build_backend, policy_path
 from runner.services.identity import PROXY_SECRET_HEADER, IdentityError, authenticate
+from runner.tools.extractors.images import ocr_image
+from runner.tools.extractors.types import ReadOptions
 
 __all__ = ["gateway_router"]
 
@@ -104,6 +114,80 @@ def _error(status: int, kind: str, message: str) -> JSONResponse:
 # ── Anthropic wire → kernel vocabulary ────────────────────────────────────────
 
 
+# ── Images and documents ──────────────────────────────────────────────────────
+
+MAX_MEDIA_CHARS = 20_000
+_media_seen: OrderedDict[str, str | None] = OrderedDict()
+_media_lock = threading.Lock()
+
+
+def _read_media(kind: str, media_type: str, data: bytes) -> str | None:
+    """The text inside one image or PDF, or ``None`` when it could not be read."""
+    if kind == "document" or media_type == "application/pdf":
+        try:
+            from pypdf import PdfReader  # noqa: PLC0415 — only a pasted PDF needs it
+
+            pages = PdfReader(io.BytesIO(data)).pages
+            text = "\n".join(page.extract_text() or "" for page in pages)
+        except Exception as exc:  # noqa: BLE001 — unreadable is an answer, not a crash
+            logger.debug(f"gateway: a pasted document could not be read: {exc}")
+            return None
+        # A scan has pages and no text layer: that is not "empty", it is unread.
+        return text if text.strip() else None
+    with tempfile.NamedTemporaryFile(suffix=".img") as handle:
+        handle.write(data)
+        handle.flush()
+        text, note = ocr_image(Path(handle.name), ReadOptions(ocr="always"))
+    if note and not text.strip():
+        logger.debug(f"gateway: a pasted image could not be read: {note}")
+        return None
+    return text
+
+
+def _media_text(part: Mapping[str, Any]) -> str | None:
+    """What one ``image``/``document`` block says, read once per distinct file.
+
+    Every request carries the whole transcript, so the same screenshot arrives
+    on every turn of its session: the reading is remembered by digest.
+    """
+    source = part.get("source")
+    if not isinstance(source, Mapping) or source.get("type") != "base64":
+        return None  # by URL or by file id: the bytes are not here to read
+    encoded = str(source.get("data", ""))
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
+    with _media_lock:
+        if digest in _media_seen:
+            _media_seen.move_to_end(digest)
+            return _media_seen[digest]
+    try:
+        data = base64.b64decode(encoded, validate=False)
+    except ValueError:
+        data = b""
+    text = (
+        _read_media(str(part.get("type")), str(source.get("media_type", "")), data)
+        if data
+        else None
+    )
+    if text is not None:
+        text = text[:MAX_MEDIA_CHARS]
+    with _media_lock:
+        _media_seen[digest] = text
+        while len(_media_seen) > MAX_SESSIONS:
+            _media_seen.popitem(last=False)
+    return text
+
+
+def _unread_media(content: Any) -> int:
+    """How many images and documents in a request could not be read."""
+    if isinstance(content, list):
+        return sum(_unread_media(part) for part in content)
+    if isinstance(content, Mapping):
+        if content.get("type") in ("image", "document"):
+            return int(_media_text(content) is None)
+        return sum(_unread_media(value) for value in content.values())
+    return 0
+
+
 def _text_of(content: Any) -> str:
     """Every piece of text in a content value, however it is nested."""
     if isinstance(content, str):
@@ -117,7 +201,8 @@ def _text_of(content: Any) -> str:
         if kind == "thinking":
             return str(content.get("thinking", ""))
         if kind in ("image", "document"):
-            return f"[{kind}]"
+            text = (_media_text(content) or "").strip()
+            return f"[{kind}]\n{text}" if text else f"[{kind}]"
         return json.dumps(content, ensure_ascii=False, default=str)
     return str(content)
 
@@ -576,6 +661,14 @@ def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter
 
         enforcement = perimeter(policy, subject, request.headers.get(SESSION_HEADER, ""), stamp)
         canonical = _canonical(body)
+        unread = _unread_media(body.get("messages"))
+        if unread and policy.media.unread is not None:
+            # Said to the working set, not to this request alone: the image stays
+            # in the transcript, so the session stays where the policy put it.
+            enforcement.working_set.observe(
+                f"{unread} pasted image(s) or document(s) could not be read",
+                policy.media.unread,
+            )
         passthroughs: dict[str, _Passthrough] = {}
         backends = dict(enforcement.backends)
         for substrate in enforcement.policy.substrates:
