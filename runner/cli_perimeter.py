@@ -553,6 +553,61 @@ def comply(
     console.print("✅ [green]every decision is one the policy prescribes[/green]")
 
 
+def report(
+    days: int = typer.Option(7, "--days", "-d", help="How far back to look"),
+    html: Path = typer.Option(None, "--html", help="Write a self-contained page to this file"),
+    as_json: bool = typer.Option(False, "--json", help="Print the report as JSON"),
+    ledger: Path = typer.Option(None, "--ledger", "-l", help="Ledger file"),
+):
+    """📈 The team's week: who used it, what stayed in, what went out, what was held."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    from runner.audit.ledger import read_entries
+    from runner.audit.report import render_html, team_report
+
+    target = Path(ledger) if ledger else _ledger_path()
+    try:
+        local = {s.id for s in load_policy(policy_path()).substrates if s.distance == 0}
+    except (PolicyError, OSError):
+        # Without a policy nothing is known to be inside, and the report says so
+        # by counting every placement as outside rather than guessing.
+        local = set()
+    data = team_report(
+        read_entries(target),
+        local=local,
+        since=datetime.now(timezone.utc) - timedelta(days=days),
+        chain_ok=verify_file(target).ok,
+    )
+    if html is not None:
+        html.write_text(render_html(data), encoding="utf-8")
+        console.print(f"📈 report written to [cyan]{html}[/cyan]")
+        return
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
+
+    totals = data["totals"]
+    chain = "[green]intact[/green]" if data["chain_ok"] else "[red]BROKEN[/red]"
+    console.print(
+        f"\n📈 [bold]last {days} days[/bold]  ·  {totals['requests']} requests  ·  "
+        f"{totals['outside']} outside  ·  {totals['kept_in']} kept in  ·  "
+        f"{totals['held']} held  ·  chain {chain}"
+    )
+    table = Table()
+    for column in ("who", "requests", "outside", "kept in", "held", "tokens in", "tokens out"):
+        table.add_column(column, justify="left" if column == "who" else "right")
+    for row in data["people"]:
+        table.add_row(
+            escape(row["subject"]),
+            *(
+                str(row[k])
+                for k in ("requests", "outside", "kept_in", "held", "tokens_in", "tokens_out")
+            ),
+        )
+    console.print(table)
+
+
 def register(app: typer.Typer) -> None:
     """Attach the perimeter commands to the main CLI.
 
@@ -566,5 +621,6 @@ def register(app: typer.Typer) -> None:
     app.command("why")(why)
     app.command("verify")(verify)
     app.command("audit")(audit)
+    app.command("report")(report)
     app.command("comply")(comply)
     app.command("pair")(pair)

@@ -36,6 +36,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
@@ -47,7 +48,6 @@ from datapizza.type import FunctionCallResultBlock, TextBlock
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from loguru import logger
-from starlette.background import BackgroundTask
 
 from runner.audit.ledger import Ledger
 from runner.kernel.blocks import (
@@ -261,6 +261,41 @@ def _sse(message: dict[str, Any]) -> Iterator[bytes]:
         },
     )
     yield event("message_stop", {})
+
+
+def _usage_in(buffer: bytes, usage: dict[str, int], *, final: bool = False) -> bytes:
+    """Fold any token counts in ``buffer`` into ``usage``; return the unfinished line."""
+    lines = buffer.split(b"\n")
+    rest = b"" if final else lines.pop()
+    for line in lines:
+        if b'"usage"' not in line:
+            continue
+        try:
+            event = json.loads(line[5:] if line.startswith(b"data:") else line)
+        except ValueError:
+            continue
+        found = event.get("usage") or (event.get("message") or {}).get("usage") or {}
+        usage.update({k: v for k, v in found.items() if isinstance(v, int) and v})
+    return rest
+
+
+def _metered(answer: httpx.Response, record: Callable[[dict[str, int]], None]) -> Iterator[bytes]:
+    """Relay a provider's answer untouched, reading the token counts as they pass.
+
+    The counts are the provider's own, taken from the stream it was already
+    sending. Nothing is buffered: each chunk is forwarded before it is read.
+    """
+    usage: dict[str, int] = {}
+    rest = b""
+    try:
+        for chunk in answer.iter_raw():
+            yield chunk
+            rest = _usage_in(rest + chunk, usage)
+        _usage_in(rest, usage, final=True)
+    finally:
+        answer.close()
+        if usage:
+            record(usage)
 
 
 # ── The substrate that forwards instead of translating ────────────────────────
@@ -579,11 +614,32 @@ def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter
         if through is not None and through.response is not None:
             answer = through.response
             relayed = {k: answer.headers[k] for k in _RELAYED if k in answer.headers}
+            started = time.monotonic()
+
+            def record(usage: dict[str, int]) -> None:
+                # What it cost, in the provider's own numbers. Cached input is
+                # still input: the transcript crossed either way.
+                cached = usage.get("cache_read_input_tokens", 0)
+                enforcement.ledger.record(
+                    "usage",
+                    outcome="completed",
+                    klass=enforcement.klass,
+                    substrate=placed,
+                    detail={
+                        "model": str(body.get("model", "")),
+                        "tokens_in": usage.get("input_tokens", 0)
+                        + usage.get("cache_creation_input_tokens", 0)
+                        + cached,
+                        "tokens_out": usage.get("output_tokens", 0),
+                        "tokens_cached": cached,
+                        "seconds": round(time.monotonic() - started, 3),
+                    },
+                )
+
             return StreamingResponse(
-                answer.iter_raw(),
+                _metered(answer, record),
                 status_code=answer.status_code,
                 headers={**relayed, **marks},
-                background=BackgroundTask(answer.close),
             )
 
         served_by = enforcement.registry.get(placed)

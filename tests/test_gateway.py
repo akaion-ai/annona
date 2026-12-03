@@ -70,7 +70,12 @@ def gateway(tmp_path, monkeypatch):
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
-            stream=httpx.ByteStream(b"event: message_stop\ndata: {}\n\n"),
+            stream=httpx.ByteStream(
+                b'event: message_start\ndata: {"type":"message_start","message":{"usage":'
+                b'{"input_tokens":12,"cache_read_input_tokens":900,"output_tokens":1}}}\n\n'
+                b'event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":40}}\n\n'
+                b"event: message_stop\ndata: {}\n\n"
+            ),
         )
 
     def start(document: dict) -> TestClient:
@@ -299,3 +304,63 @@ def test_a_small_model_is_shown_the_conversation_not_claude_codes_manual():
     assert fitted.transcript[0].role == "user"
     assert "/srv/lavoro" in fitted.system, "a file tool needs to know where it is"
     assert _fit(whole, 400_000).tools == whole.tools, "a model that can read it all is shown it all"
+
+
+def test_the_team_report_says_who_sent_what_where_and_what_it_cost(gateway, monkeypatch):
+    """The Friday question, answered from the ledger alone."""
+    from runner.audit.ledger import read_entries
+    from runner.audit.report import render_html, team_report
+
+    monkeypatch.setenv("ANNONA_PROXY_SECRET", "s3")
+    document = policy()
+    document["identity"] = {
+        "required": True,
+        "providers": [{"kind": "proxy", "secret_env": "ANNONA_PROXY_SECRET"}],
+    }
+    client = gateway(document)
+
+    def as_(email: str) -> dict:
+        return {"x-forwarded-email": email, "x-annona-proxy-secret": "s3"}
+
+    client.post("/v1/messages", json=ask("refactor"), headers=as_("matteo@akaion.com"))
+    client.post("/v1/messages", json=ask("refactor again"), headers=as_("matteo@akaion.com"))
+    client.post("/v1/messages", json=ask(f"cliente {CF}"), headers=as_("luca@akaion.com"))
+    client.post("/v1/messages", json=ask("hello"), headers={"x-forwarded-email": "eve@x.it"})
+
+    report = team_report(read_entries(gateway.ledger), local={"local-gpu"})
+
+    people = {p["subject"]: p for p in report["people"]}
+    assert people["matteo@akaion.com"] | {"last_seen": "", "groups": []} == {
+        "subject": "matteo@akaion.com",
+        "groups": [],
+        "requests": 2,
+        "outside": 2,
+        "kept_in": 0,
+        "held": 0,
+        "restricted": 0,
+        "tokens_in": 2 * 912,
+        "tokens_out": 2 * 40,
+        "sessions": 2,
+        "last_seen": "",
+    }
+    assert (people["luca@akaion.com"]["kept_in"], people["luca@akaion.com"]["outside"]) == (1, 0)
+    assert report["totals"]["refused_logins"] == 1
+    assert {s["id"]: s["inside"] for s in report["substrates"]} == {
+        "frontier": False,
+        "local-gpu": True,
+    }
+    page = render_html(report)
+    assert "matteo@akaion.com" in page and "<script" not in page
+
+
+def test_the_daemon_serves_the_report_it_would_print(gateway):
+    from runner.kernel_api import kernel_router
+
+    client = gateway(policy())
+    client.post("/v1/messages", json=ask("refactor"))
+    client.app.include_router(kernel_router(None))
+
+    report = client.get("/api/kernel/report?days=1").json()
+
+    assert report["chain_ok"] and report["totals"]["outside"] == 1
+    assert report["totals"]["tokens_out"] == 40
