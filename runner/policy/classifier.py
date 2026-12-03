@@ -31,12 +31,22 @@ from runner.policy.models import Policy
 
 __all__ = ["PolicyClassifier", "WorkingSet", "path_like_values", "paths_in_text"]
 
-_PATH_IN_TEXT = re.compile(r"(?<![\w:])(?:~|/)[\w./\-]{2,}")
-"""Absolute or home-relative paths appearing inside free text.
+_PATH_IN_TEXT = re.compile(
+    r"(?<![\w:])(?:~|/)[\w./\-]{2,}"
+    r"|(?<![\w\\])[A-Za-z]:[\\/][\w.\\/\-]+"
+    r"|(?<![\w\\])\\\\[\w.\-]+\\[\w.$\\/\-]+"
+)
+"""Absolute, home-relative or Windows paths appearing inside free text.
 
 Deliberately conservative: it wants a leading ``/`` or ``~`` and at least three
 characters, and the negative lookbehind keeps it off ``https://…``. Prose about
 "the 50/50 split" does not become a filename.
+
+Windows paths are a drive letter followed by a separator (``C:\\Clienti``,
+``C:/Clienti``) or a UNC share (``\\\\server\\share\\…``). The letter must
+not follow a word character, so the ``s:/`` in ``https://`` is not a drive.
+Spaces end a path on every platform: ``C:\\Users\\Mario Rossi`` is read as
+``C:\\Users\\Mario``, which is the price of not reading prose as filenames.
 """
 
 

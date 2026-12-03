@@ -84,10 +84,23 @@ def _parse_classes(raw: Mapping[str, Any]) -> dict[SensitivityClass, ClassSpec]:
                     f"classes.{name}.patterns: invalid regex {expr!r}: {exc}"
                 ) from exc
 
+        markers = tuple(
+            str(m) for m in _require_sequence(spec.get("markers"), f"classes.{name}.markers")
+        )
+        for marker in markers:
+            # A bare file name: a separator or ".." would make "is there a
+            # marker in this folder" a question about some other folder.
+            if marker in ("", ".", "..") or "/" in marker or "\\" in marker:
+                raise PolicyError(
+                    f"classes.{name}.markers: {marker!r} must be a plain file name, "
+                    "like .riservato"
+                )
+
         classes[klass] = ClassSpec(
             paths=tuple(str(p) for p in _require_sequence(spec.get("paths"), "paths")),
             patterns=tuple(patterns),
             default=bool(spec.get("default", False)),
+            markers=markers,
         )
 
     return classes

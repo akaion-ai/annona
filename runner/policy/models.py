@@ -29,6 +29,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -76,6 +77,25 @@ treated as the furthest away, not the nearest.
 """
 
 
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+"""A drive path (``C:\\…``, ``C:/…``) or a UNC share (``\\\\server\\share``).
+
+Recognised by shape rather than by ``os.name``, because a central policy is
+written once and read on Windows PCs, a Mac and a Linux gateway alike, and a
+path from a Windows client may well be classified on a machine that is not one.
+``//server/share`` is not on the list: on POSIX it is a legal spelling of
+``/server/share``, and treating it as a share would walk it past ``/etc/**``.
+"""
+
+_WINDOWS_PATTERN = re.compile(r"^(?:[a-z]:/|//)")
+"""A glob for Windows paths, once lower-cased and forward-slashed."""
+
+
+def _windows(path: str) -> str | None:
+    """``path`` with forward slashes if it is Windows-shaped, else ``None``."""
+    return path.replace("\\", "/") if _WINDOWS_PATH.match(path) else None
+
+
 def normalise_path(path: str) -> tuple[str, str]:
     """Return ``(literal, resolved)`` absolute forms of a path.
 
@@ -84,13 +104,22 @@ def normalise_path(path: str) -> tuple[str, str]:
     may sit in an innocuous folder while the target is a client file. Resolution
     never raises here — a path that cannot be resolved yields itself, and the
     caller still has the literal form to match on.
+
+    Windows paths come back with forward slashes, so one glob syntax serves
+    every machine. Off Windows they are taken as written: ``abspath`` would glue
+    ``C:\\…`` onto the current directory and nothing would ever match.
     """
-    literal = os.path.abspath(os.path.expanduser(str(path)))
+    path = str(path)
+    literal = os.path.abspath(os.path.expanduser(path))
     try:
         resolved = str(Path(literal).resolve())
     except (OSError, RuntimeError):  # pragma: no cover - defensive
         resolved = literal
-    return literal, resolved
+    win = _windows(path)
+    if win is not None and os.name != "nt":
+        # The resolved form stays POSIX: it is what a tool here would open.
+        return win, resolved
+    return _windows(literal) or literal, _windows(resolved) or resolved
 
 
 def glob_matches(path: str, pattern: str) -> bool:
@@ -100,12 +129,70 @@ def glob_matches(path: str, pattern: str) -> bool:
     matches the directory itself, so ``/mnt/pratiche/**`` covers
     ``/mnt/pratiche``. Without it, every policy would need two lines per
     directory and one of them would eventually be forgotten.
+
+    A Windows path is matched case-insensitively, as its filesystem is, and a
+    pattern that starts with ``/**`` matches it on any drive or share:
+    ``/**/Clienti/**`` covers ``C:\\Studio\\clienti\\x.pdf``.
     """
+    # A path normalise_path made out of \\\\server\\share starts with "//". That
+    # is also a POSIX spelling of "/", so it gets both readings below.
+    if _WINDOWS_PATH.match(path) or path.startswith("//"):
+        win = path.replace("\\", "/").lower()
+        if _windows_glob_matches(win, pattern.replace("\\", "/").lower()):
+            return True
     expanded = os.path.abspath(os.path.expanduser(pattern))
     if fnmatch.fnmatch(path, expanded):
         return True
     if expanded.endswith("/**"):
         return path == expanded[:-3] or path.startswith(expanded[:-2])
+    return False
+
+
+def _windows_glob_matches(path: str, pattern: str) -> bool:
+    """:func:`glob_matches` for a lower-cased, forward-slashed Windows path."""
+    if pattern.startswith("~"):
+        pattern = os.path.expanduser(pattern).replace("\\", "/").lower()
+    if pattern.startswith("/**"):
+        # Drive-agnostic: compare against the path without its drive letter.
+        path = re.sub(r"^[a-z]:", "", path)
+    elif not _WINDOWS_PATTERN.match(pattern):
+        # A POSIX pattern such as /mnt/x/** names nothing on a Windows disk.
+        return False
+    if fnmatch.fnmatchcase(path, pattern):
+        return True
+    return pattern.endswith("/**") and fnmatch.fnmatchcase(path, pattern[:-3])
+
+
+_MARKER_TTL = 60.0
+_marker_cache: dict[str, tuple[float, bool]] = {}
+
+
+def _marker_exists(candidate: str) -> bool:
+    """Whether ``candidate`` exists, remembered for :data:`_MARKER_TTL` seconds.
+
+    The gateway classifies every path of every request, and walking the tree
+    with a ``stat`` per ancestor per marker each time is the kind of cost that
+    gets a check switched off. A minute is how long a newly dropped marker may
+    go unnoticed. ``os.path.exists`` swallows permission errors: a folder this
+    process may not list is simply not marked, and classification never raises.
+    """
+    now = time.monotonic()
+    hit = _marker_cache.get(candidate)
+    if hit is not None and now - hit[0] < _MARKER_TTL:
+        return hit[1]
+    if len(_marker_cache) > 10_000:  # ponytail: wholesale clear, LRU if it ever churns
+        _marker_cache.clear()
+    found = os.path.exists(candidate)
+    _marker_cache[candidate] = (now, found)
+    return found
+
+
+def has_marker(path: str, markers: tuple[str, ...]) -> bool:
+    """Whether ``path`` or any directory above it holds one of ``markers``."""
+    current = Path(path)
+    for directory in (current, *current.parents):
+        if any(_marker_exists(str(directory / name)) for name in markers):
+            return True
     return False
 
 
@@ -116,9 +203,24 @@ class ClassSpec:
     paths: tuple[str, ...] = ()
     patterns: tuple[re.Pattern[str], ...] = ()
     default: bool = False
+    markers: tuple[str, ...] = ()
+    """File names that give their folder, and everything under it, this class.
+
+    The answer for a firm whose confidential folders are scattered across PCs
+    with no common path: whoever owns the folder drops a ``.riservato`` in it,
+    and no central glob has to know where it is.
+    """
 
     def matches_path(self, literal: str, resolved: str) -> bool:
         return any(glob_matches(literal, p) or glob_matches(resolved, p) for p in self.paths)
+
+    def marks(self, literal: str, resolved: str) -> bool:
+        """Whether a marker file sits beside or above either form of the path."""
+        if not self.markers:
+            return False
+        return has_marker(literal, self.markers) or (
+            resolved != literal and has_marker(resolved, self.markers)
+        )
 
     def matches_content(self, content: str) -> bool:
         return any(p.search(content) for p in self.patterns)
@@ -636,9 +738,19 @@ class Policy:
     # ── Classification inputs ─────────────────────────────────────────────────
 
     def class_for_path(self, path: str) -> SensitivityClass | None:
-        """Highest class whose paths match, or ``None`` if none do."""
+        """Highest class whose paths or marker files match, or ``None`` if none do.
+
+        Markers are looked for only when the path was given absolute: a relative
+        name would be resolved against the daemon's working directory, which has
+        nothing to do with where the material lives.
+        """
         literal, resolved = normalise_path(path)
-        hits = [k for k, spec in self.classes.items() if spec.matches_path(literal, resolved)]
+        absolute = os.path.isabs(os.path.expanduser(str(path)))
+        hits = [
+            k
+            for k, spec in self.classes.items()
+            if spec.matches_path(literal, resolved) or (absolute and spec.marks(literal, resolved))
+        ]
         return max(hits) if hits else None
 
     def class_for_content(self, content: str) -> SensitivityClass | None:
