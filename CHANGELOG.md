@@ -29,6 +29,11 @@ Notable changes to this project. Format based on
   (`pip install 'annona[formats]'`); only the language packs that are installed
   are asked for, so a machine with English alone no longer fails every read.
 
+- **`annona doctor` checks a cloud substrate by its credential.** A `vertex` or
+  `bedrock` substrate was probed like a local runtime and always reported as
+  down. It is now reported up when this machine holds a credential for it, and
+  otherwise says which sign-in is missing.
+
 - **A team report.** `annona report` (and `GET /api/kernel/report`) reads the
   ledger and says, per person, how many requests went outside, stayed in or
   were held, and what they cost in tokens; `--html` writes one self-contained

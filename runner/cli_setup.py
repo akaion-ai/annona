@@ -41,7 +41,7 @@ from rich.table import Table
 
 from runner.audit.ledger import verify_file
 from runner.config import ConfigManager
-from runner.kernel.errors import PolicyError
+from runner.kernel.errors import ConfigurationError, PolicyError
 from runner.policy.loader import load_policy, write_policy_document
 from runner.policy.profiles import (
     FRONTIER_PROVIDERS,
@@ -50,7 +50,7 @@ from runner.policy.profiles import (
     build_policy_document,
     get_profile,
 )
-from runner.services.enforcement import policy_path
+from runner.services.enforcement import build_backend, policy_path
 
 console = Console()
 
@@ -660,6 +660,23 @@ def diagnose(port: int = 7070) -> Diagnosis:
         for substrate in policy.substrates:
             if not substrate.endpoint:
                 d.add(f"substrate {substrate.id}", True, "no endpoint to probe")
+                continue
+
+            if substrate.kind.lower() in ("vertex", "bedrock"):
+                # A cloud endpoint has no model list to ask for: what can be
+                # checked here is whether this machine holds a credential for it.
+                try:
+                    build_backend(substrate)
+                    d.add(
+                        f"substrate {substrate.id}", True, f"credential found · {substrate.model}"
+                    )
+                except (ConfigurationError, ImportError) as exc:
+                    d.add(
+                        f"substrate {substrate.id}",
+                        False,
+                        str(exc),
+                        "sign in to that cloud on this machine, or remove the substrate",
+                    )
                 continue
 
             probe = probe_runtime(substrate.endpoint)
