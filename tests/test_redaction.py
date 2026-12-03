@@ -269,6 +269,12 @@ def test_an_unknown_on_error_setting_is_refused():
         parse_policy(document)
 
 
+def test_a_setting_nothing_reads_is_refused_rather_than_ignored():
+    document = {**BASE, "redaction": {**BASE["redaction"], "classify": True}}
+    with pytest.raises(PolicyError, match="redaction.classify is not a setting"):
+        parse_policy(document)
+
+
 def test_redaction_defaults_to_failing_closed():
     assert parse_policy(BASE).redaction.fails_closed is True
 

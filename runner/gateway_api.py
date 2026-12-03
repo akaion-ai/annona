@@ -14,7 +14,7 @@ Three outcomes, as everywhere else:
   keep working. This is the one thing a translation could not give.
 - **placed on a substrate that is not Anthropic** (the local model) — the
   request is translated to the kernel's vocabulary, served, and translated back.
-- **held** — a 403 that says why. Not a fallback.
+- **held** — an error that says why. Not a fallback.
 
 One Claude Code session is one run: its working set lives as long as the
 session, so a transcript that ``/compact`` has since summarised stays as
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -42,13 +43,19 @@ from dataclasses import replace
 from typing import Any
 
 import httpx
+from datapizza.type import FunctionCallResultBlock, TextBlock
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from loguru import logger
 from starlette.background import BackgroundTask
 
 from runner.audit.ledger import Ledger
-from runner.kernel.blocks import function_call_block, function_result_block, text_block
+from runner.kernel.blocks import (
+    block_text,
+    function_call_block,
+    function_result_block,
+    text_block,
+)
 from runner.kernel.errors import BackendUnavailableError, ConfigurationError, PlacementHeldError
 from runner.kernel.types import (
     Capabilities,
@@ -128,8 +135,15 @@ def _canonical(body: Mapping[str, Any]) -> CompletionRequest:
     """
     turns: list[Turn] = []
     called: dict[str, str] = {}  # tool_use id → tool name, for the result that follows
+    system = [_text_of(body.get("system") or "")]
     for message in body.get("messages") or []:
         content = message.get("content")
+        if message.get("role") == "system":
+            # Claude Code's own instructions, sent mid-conversation. They are
+            # instructions, so they belong with the system prompt — classified
+            # like everything else, and not mistaken for the user's last word.
+            system.append(_text_of(content))
+            continue
         parts = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
         blocks: list[Any] = []
         for part in parts:
@@ -176,7 +190,7 @@ def _canonical(body: Mapping[str, Any]) -> CompletionRequest:
         if isinstance(tool.get("input_schema"), Mapping)
     )
     return CompletionRequest(
-        system=_text_of(body.get("system") or ""),
+        system="\n\n".join(filter(None, system)),
         transcript=tuple(turns),
         tools=tools,
         max_tokens=int(body.get("max_tokens") or 4096),
@@ -292,6 +306,109 @@ class _Passthrough:
         return Completion()
 
 
+LOCAL_TOOLS = ("Read", "Edit", "Write", "Bash", "Grep", "Glob")
+"""What a small model is offered out of Claude Code's toolbox: the tools that
+read and change files. The rest — agents, schedulers, web — are a frontier
+model's, and their definitions alone outweigh a local context window."""
+
+_FITTED_NOTE = (
+    "You are a local model answering inside Claude Code because this material may "
+    "not leave the organisation. Answer briefly and precisely. Use a tool only when "
+    "the answer needs it."
+)
+
+
+_ENVIRONMENT = re.compile(r"working directory|platform:|today's date", re.IGNORECASE)
+
+
+def _size(request: CompletionRequest) -> int:
+    """Tokens, estimated generously: three characters each."""
+    chars = len(request.system) + sum(
+        len(block_text(b)) for turn in request.transcript for b in turn.blocks
+    )
+    chars += sum(len(t.description) + len(json.dumps(t.schema, default=str)) for t in request.tools)
+    return chars // 3
+
+
+def _fit(request: CompletionRequest, window: int) -> CompletionRequest:
+    """The request, cut to what a substrate with this context window can read.
+
+    Claude Code writes for a 200k-token model: dozens of tool definitions and
+    pages of instructions before the first word of the conversation. Handed to a
+    32k model as it is, the conversation is the part that falls off the end.
+    So, only when it does not fit, and in this order: the toolbox is reduced to
+    :data:`LOCAL_TOOLS` with one-paragraph descriptions; Claude Code's
+    instructions give way to a short note; the oldest turns go, whole.
+
+    This runs *after* placement. The class of the request was decided on all of
+    it; what is trimmed here is only what the chosen model is shown.
+    """
+    if not window:
+        return request
+    reply = min(request.max_tokens, max(window // 4, 512))
+    budget = window - reply
+    request = replace(request, max_tokens=reply)
+    if _size(request) <= budget:
+        return request
+
+    tools = tuple(
+        replace(tool, description=tool.description.split("\n\n")[0][:400])
+        for tool in request.tools
+        if tool.name in LOCAL_TOOLS
+    )
+    # Where it is working is the one thing in Claude Code's instructions a
+    # model cannot do without: a file tool given a guessed path writes nowhere.
+    where = [
+        line.strip()[:300]
+        for line in request.system.splitlines()
+        if _ENVIRONMENT.search(line) and len(line) < 600
+    ][:8]
+    request = replace(request, tools=tools, system="\n".join([_FITTED_NOTE, *where]))
+
+    def trimmed(turn: Turn, keep_last: bool) -> Turn:
+        # Harness reminders ride in user turns as long text blocks. The last
+        # block of the last turn is the question, and is left alone.
+        last = len(turn.blocks) - 1 if keep_last else -1
+        blocks = tuple(
+            text_block(block.content[:1500] + " […]")
+            if index != last and isinstance(block, TextBlock) and len(block.content) > 6000
+            else block
+            for index, block in enumerate(turn.blocks)
+        )
+        return Turn(role=turn.role, blocks=blocks)
+
+    final = len(request.transcript) - 1
+    turns = [trimmed(turn, index == final) for index, turn in enumerate(request.transcript)]
+    while len(turns) > 1 and _size(replace(request, transcript=tuple(turns))) > budget:
+        turns.pop(0)
+        # A transcript cannot open on an assistant turn or on a result whose
+        # call was just dropped.
+        while len(turns) > 1 and (
+            turns[0].role != "user" or isinstance(turns[0].blocks[0], FunctionCallResultBlock)
+        ):
+            turns.pop(0)
+    return replace(request, transcript=tuple(turns))
+
+
+class _Fitted:
+    """A substrate that is shown each request at the size it can read."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.name = getattr(inner, "name", "fitted")
+
+    @property
+    def capabilities(self) -> Capabilities:
+        capabilities: Capabilities = self._inner.capabilities
+        return capabilities
+
+    def complete(self, request: CompletionRequest) -> Completion:
+        completion: Completion = self._inner.complete(
+            _fit(request, self.capabilities.context_window)
+        )
+        return completion
+
+
 class _NoAdapter:
     """Stands where a substrate's adapter could not be built."""
 
@@ -311,7 +428,7 @@ class _NoAdapter:
 def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter:
     """Build the gateway routes. ``transport`` replaces the network in tests."""
     router = APIRouter(tags=["gateway"])
-    upstream = httpx.Client(transport=transport, timeout=httpx.Timeout(600.0, connect=10.0))
+    upstream = httpx.Client(transport=transport, timeout=httpx.Timeout(600.0, connect=30.0))
     sessions: OrderedDict[tuple[Any, ...], Enforcement] = OrderedDict()
     sessions_lock = threading.Lock()
 
@@ -325,7 +442,7 @@ def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter
         backends: dict[str, Any] = {}
         for substrate in policy.substrates:
             try:
-                backends[substrate.id] = build_backend(substrate)
+                backends[substrate.id] = _Fitted(build_backend(substrate))
             except (ConfigurationError, ImportError) as exc:
                 # An Anthropic substrate with no key of its own is still usable:
                 # the developer's own login is forwarded. Anything else simply
@@ -378,7 +495,12 @@ def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter
             outbound = upstream.build_request(
                 "POST", url, content=raw, headers=headers, params=dict(request.query_params)
             )
-            return upstream.send(outbound, stream=True)
+            try:
+                return upstream.send(outbound, stream=True)
+            except httpx.ConnectError:
+                # One more try before the substrate is declared down for a
+                # minute: nothing was sent, so nothing is sent twice.
+                return upstream.send(outbound, stream=True)
 
         return send
 
@@ -441,8 +563,10 @@ def gateway_router(*, transport: httpx.BaseTransport | None = None) -> APIRouter
             why = enforcement.working_set.reason
             logger.warning(f"gateway: held for {subject.id or 'anonymous'}: {exc}")
             return _error(
-                403,
-                "permission_error",
+                # 400, not 403: Claude Code prints a 403 as "failed to authenticate",
+                # which sends people to check a login that is fine.
+                400,
+                "invalid_request_error",
                 f"Annona held this step ({enforcement.klass.label}): {exc}"
                 + (f" — {why}" if why else "")
                 + ". Nothing was sent. Start a new session to work on something else.",

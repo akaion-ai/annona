@@ -24,6 +24,15 @@ Notable changes to this project. Format based on
 - **Two ledgers on one file no longer fork the chain.** Every `Ledger` in a
   process now shares one head per file, and re-reads it when another process
   has appended.
+- **Ollama is given the context window the policy declares.** The adapter sent
+  no `num_ctx`, so Ollama served every request at its small default and cut the
+  rest off without a word: a long transcript was answered from its tail.
+
+### Changed
+
+- **`redaction.classify` is refused** (#54). The key was parsed and never read;
+  a policy that sets it now fails to load with the reason, instead of promising
+  a classification that did not happen.
 
 ## [0.1.4] — 2026-11-01
 

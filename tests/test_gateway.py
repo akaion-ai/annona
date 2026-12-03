@@ -145,8 +145,8 @@ def test_with_the_local_model_gone_restricted_work_is_held_not_rerouted(gateway)
 
     answer = client.post("/v1/messages", json=ask(f"codice fiscale {CF}"))
 
-    assert answer.status_code == 403
-    assert answer.json()["error"]["type"] == "permission_error"
+    assert answer.status_code == 400
+    assert answer.json()["error"]["type"] == "invalid_request_error"
     assert "held" in answer.json()["error"]["message"]
     assert gateway.sent == []
 
@@ -168,7 +168,7 @@ def test_a_session_stays_restricted_after_its_transcript_was_compacted(gateway):
 def test_a_redacted_request_never_goes_out_as_the_original_bytes(gateway, monkeypatch):
     """Redaction lets a lowered copy cross. The passthrough must not undo it."""
     from runner.kernel.errors import ConfigurationError
-    from runner.kernel.types import Completion
+    from runner.kernel.types import Capabilities, Completion
     from runner.policy.redaction import Redaction
 
     class Redactor:
@@ -183,7 +183,7 @@ def test_a_redacted_request_never_goes_out_as_the_original_bytes(gateway, monkey
 
     class Translated:
         seen: list[str] = []
-        capabilities = None
+        capabilities = Capabilities(context_window=200_000)
 
         def complete(self, request):
             self.seen.append(str(request.transcript[-1].blocks[-1].content))
@@ -247,5 +247,55 @@ def test_the_company_key_is_not_lent_to_an_anonymous_caller_from_the_network(gat
 
     answer = client.post("/v1/messages", json=ask("refactor this loop"))
 
-    assert answer.status_code == 403
+    assert answer.status_code == 400
     assert gateway.sent == []
+
+
+def test_a_small_model_is_shown_the_conversation_not_claude_codes_manual():
+    """Claude Code writes for 200k tokens. A 32k model must still see the question."""
+    from runner.gateway_api import LOCAL_TOOLS, _canonical, _fit, _size
+
+    schema = {"type": "object", "properties": {"x": {"type": "string", "description": "y" * 2000}}}
+    names = [
+        "Read",
+        "Bash",
+        "Agent",
+        "Workflow",
+        "WebSearch",
+        *[f"mcp__tool_{i}" for i in range(40)],
+    ]
+    body = ask("first question")
+    body["system"] = "manual " * 4000 + "\n - Primary working directory: /srv/lavoro\n"
+    body["tools"] = [
+        {"name": n, "description": "long\n\n" + "d" * 3000, "input_schema": schema} for n in names
+    ]
+    body["messages"] += [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "r" * 9000}],
+        },
+        {"role": "assistant", "content": "an old answer"},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "reminder " * 2000},
+                {"type": "text", "text": "what is in nota.txt?"},
+            ],
+        },
+    ]
+    body["messages"].append({"role": "system", "content": "harness " * 5000})
+    whole = _canonical(body)
+    assert _size(whole) > 32_768
+
+    fitted = _fit(whole, 8_192)
+
+    assert _size(fitted) <= 8_192
+    assert {t.name for t in fitted.tools} == {"Read", "Bash"} <= set(LOCAL_TOOLS)
+    assert fitted.transcript[-1].blocks[-1].content == "what is in nota.txt?"
+    assert fitted.transcript[0].role == "user"
+    assert "/srv/lavoro" in fitted.system, "a file tool needs to know where it is"
+    assert _fit(whole, 400_000).tools == whole.tools, "a model that can read it all is shown it all"
