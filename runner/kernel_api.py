@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -71,6 +72,7 @@ from pydantic import BaseModel, Field
 
 from runner.audit.ledger import Ledger, read_entries, verify_file
 from runner.audit.metrics import METRICS
+from runner.audit.report import team_report
 from runner.kernel.errors import ConfigurationError, PolicyError
 from runner.kernel.types import Subject, ToolCall
 from runner.memory import default_index_path
@@ -569,6 +571,23 @@ def kernel_router(executor: Any | None = None) -> APIRouter:
             "shown": len(selected[-limit:]),
             "entries": [_entry_json(e) for e in selected[-limit:]],
         }
+
+    @router.get("/report")
+    def get_report(days: int = Query(7, ge=1, le=366)):
+        """The team's week: who used it, what stayed in, what went out, what was held.
+
+        Read from the ledger and nothing else, so the page a team hosts and the
+        chain an auditor checks cannot disagree.
+        """
+        target = _ledger_path()
+        policy = _policy_or_none()
+        local = {s.id for s in policy.substrates if s.distance == 0} if policy else set()
+        return team_report(
+            read_entries(target),
+            local=local,
+            since=datetime.now(timezone.utc) - timedelta(days=days),
+            chain_ok=verify_file(target).ok,
+        )
 
     @router.get("/ledger/verify")
     def verify_ledger():

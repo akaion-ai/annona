@@ -75,7 +75,7 @@ class OllamaBackend:
             endpoint: Where the Ollama server listens.
             timeout: Seconds to wait for one completion.
             client: An injected HTTP client, for tests.
-            context_window: Declared context size; informational in Phase 2.
+            context_window: Context size, declared by the policy and requested of Ollama.
         """
         self._model = model
         self._endpoint = endpoint.rstrip("/")
@@ -106,7 +106,14 @@ class OllamaBackend:
             "model": request.model or self._model,
             "stream": False,
             "messages": _encode_transcript(request.system, request.transcript),
-            "options": {"temperature": request.temperature},
+            "options": {
+                "temperature": request.temperature,
+                # Without it Ollama serves at its own small default and drops
+                # whatever does not fit, silently: the window a policy declares
+                # has to be the window the model is actually given.
+                "num_ctx": self._context_window,
+                "num_predict": request.max_tokens,
+            },
         }
 
         tools = _encode_tools(request.tools)

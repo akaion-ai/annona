@@ -6,6 +6,40 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Code goes through the perimeter.** The daemon now answers
+  `POST /v1/messages`, so a developer points Claude Code at it with
+  `ANTHROPIC_BASE_URL` and every request is classified, placed and recorded like
+  any other step. Ordinary code is forwarded to Anthropic byte for byte (caching
+  and thinking keep working, and a developer's own Claude login is forwarded
+  when the substrate has no key); restricted material is answered by the local
+  model; with nothing permitted the request is held with a 403 that says why.
+  One Claude Code session is one run, so it stays as sensitive as what it has
+  touched even after `/compact`. A team policy to start from is in
+  `examples/claude-code/policy.yaml`.
+
+- **A team report.** `annona report` (and `GET /api/kernel/report`) reads the
+  ledger and says, per person, how many requests went outside, stayed in or
+  were held, and what they cost in tokens; `--html` writes one self-contained
+  page to host anywhere. Requests forwarded to Anthropic now record the
+  provider's own token counts, read from the stream as it passes.
+  `--push URL` sends the same numbers to a page that collects them from
+  several machines (key in `ANNONA_REPORT_KEY`); it is never a default.
+- **A local model is shown a request it can read.** Claude Code writes for a
+  200k-token model; placed on a smaller substrate the request is trimmed to the
+  file tools, a short note and the recent conversation. Placement is decided on
+  the whole request, before any of that.
+
+### Fixed
+
+- **Two ledgers on one file no longer fork the chain.** Every `Ledger` in a
+  process now shares one head per file, and re-reads it when another process
+  has appended.
+- **Ollama is given the context window the policy declares.** The adapter sent
+  no `num_ctx`, so Ollama served every request at its small default and cut the
+  rest off without a word: a long transcript was answered from its tail.
+
 ### Changed
 
 - **`redaction.classify` is refused** (#54). The key was parsed and never read;
