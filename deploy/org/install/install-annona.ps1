@@ -116,7 +116,8 @@ $SecretFile = Join-Path $Home_ "proxy.secret"
 if (-not (Test-Path $SecretFile)) {
   $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $plain = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-  ConvertTo-SecureString $plain -AsPlainText -Force | ConvertFrom-SecureString | Set-Content $SecretFile
+  $ss = New-Object Security.SecureString; $plain.ToCharArray() | ForEach-Object { $ss.AppendChar($_) }
+  $ss | ConvertFrom-SecureString | Set-Content $SecretFile
 }
 
 # ── 6. Avvio al login: daemon + policy ogni 6 ore + report settimanale ────────
