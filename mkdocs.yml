@@ -70,6 +70,7 @@ nav:
       - Where Annona writes: reference/where-annona-writes.md
       - Anonymisation and its limits: reference/anonymisation.md
       - Frontier substrates: reference/frontier-substrates.md
+      - Codex through Annona: reference/codex.md
       - Running it on a server: reference/running-on-a-server.md
       - Hardware: reference/hardware.md
       - Backends: reference/backends.md

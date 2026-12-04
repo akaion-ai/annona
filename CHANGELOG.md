@@ -6,6 +6,19 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- **Codex through the perimeter.** The gateway serves OpenAI's Responses API
+  on `POST /v1/responses`, the protocol Codex CLI speaks, with the same
+  pipeline as `/v1/messages`: identity, classification, a sticky working set
+  per Codex conversation (`session-id` header or `prompt_cache_key`), rules,
+  `max_class`, hold and ledger. Public work crosses byte for byte to a
+  `kind: openai` substrate (company key if set, otherwise the developer's own;
+  never a company identity token); restricted work is answered by the local
+  model in the Responses format, streaming and `apply_patch` included.
+  Configuration in `docs/reference/codex.md`, a policy to copy in
+  `examples/codex/policy.yaml`. `/v1/chat/completions` is not served.
+
 ## [0.1.5] — 2026-12-03
 
 ### Added
