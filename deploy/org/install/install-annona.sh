@@ -66,7 +66,16 @@ RAM=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 echo "  RAM ${RAM} GB -> $MODEL"
 command -v ollama >/dev/null || { command -v brew >/dev/null && brew install ollama >/dev/null; }
 command -v ollama >/dev/null || { echo "Installa Ollama da https://ollama.com/download e rilancia."; exit 1; }
-curl -s -o /dev/null --max-time 2 http://127.0.0.1:11434/api/version || { (ollama serve >/dev/null 2>&1 &); sleep 3; }
+# Ollama deve ripartire da solo al login: senza, dopo un riavvio tutto il
+# riservato resta fermo (la policy non lo manda altrove).
+if command -v brew >/dev/null && brew list --formula ollama >/dev/null 2>&1; then
+  brew services start ollama >/dev/null
+elif [[ -d /Applications/Ollama.app ]]; then
+  open -ga Ollama   # l'app si aggiunge da sola agli elementi di login
+else
+  echo "  attenzione: Ollama non partira' da solo al login"; (ollama serve >/dev/null 2>&1 &)
+fi
+for _ in {1..20}; do curl -s -o /dev/null --max-time 1 http://127.0.0.1:11434/api/version && break; sleep 1; done
 ollama pull "$MODEL"
 echo "local_model: $MODEL" > "$H/machine.yaml"
 
