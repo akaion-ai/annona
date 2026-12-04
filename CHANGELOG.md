@@ -24,12 +24,6 @@ Notable changes to this project. Format based on
   reports on disk per org and machine, and a summary per org behind
   `ANNONA_ORG_ADMIN_KEY`.
 
-### Changed
-
-- **`ANNONA_BIND` beyond loopback no longer exposes the local API.** The daemon
-  refuses to start unless `ANNONA_BIND_CONTAINER=1` (set by the image, whose
-  port is published on the host's loopback). For a shared endpoint use
-  `annona gateway serve`.
 - **Codex through the perimeter.** The gateway serves OpenAI's Responses API
   on `POST /v1/responses`, the protocol Codex CLI speaks, with the same
   pipeline as `/v1/messages`: identity, classification, a sticky working set
@@ -41,6 +35,12 @@ Notable changes to this project. Format based on
   Configuration in `docs/reference/codex.md`, a policy to copy in
   `examples/codex/policy.yaml`. `/v1/chat/completions` is not served.
 
+### Changed
+
+- **`ANNONA_BIND` beyond loopback no longer exposes the local API.** The daemon
+  refuses to start unless `ANNONA_BIND_CONTAINER=1` (set by the image, whose
+  port is published on the host's loopback). For a shared endpoint use
+  `annona gateway serve`.
 ## [0.1.5] — 2026-12-03
 
 ### Added
