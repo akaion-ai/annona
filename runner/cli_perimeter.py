@@ -740,6 +740,64 @@ def report(
     console.print(table)
 
 
+# ── shared gateway and the organisation's own server ─────────────────────────
+
+gateway_app = typer.Typer(
+    name="gateway", help="🚪 One gateway for the whole office", no_args_is_help=True
+)
+org_app = typer.Typer(
+    name="org", help="🏢 Serve the organisation's policies and reports", no_args_is_help=True
+)
+_TLS_HELP = "A reverse proxy terminates TLS in front of this port (required beyond loopback)"
+
+
+@gateway_app.command("serve")
+def gateway_serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind"),
+    port: int = typer.Option(7071, "--port"),
+    behind_tls_proxy: bool = typer.Option(False, "--behind-tls-proxy", help=_TLS_HELP),
+):
+    """Serve /v1/ (the gateway) and /health only, for every PC in the office.
+
+    Refuses to start unless the policy requires identity with a provider the
+    network cannot forge (jwt, or proxy with its secret set).
+    """
+    from runner.central_gateway import serve
+
+    serve(host, port, behind_tls_proxy=behind_tls_proxy)
+
+
+@org_app.command("serve")
+def org_serve(
+    directory: Path = typer.Argument(..., help="keys.yaml, policies/<org>.yaml, reports/"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Address to bind"),
+    port: int = typer.Option(8443, "--port"),
+    behind_tls_proxy: bool = typer.Option(False, "--behind-tls-proxy", help=_TLS_HELP),
+):
+    """The policy and report server `annona policy pull` and `report --push` talk to.
+
+    The admin summary needs ANNONA_ORG_ADMIN_KEY in the environment.
+    """
+    import os
+
+    import uvicorn
+
+    from runner.central_gateway import network_refusal
+    from runner.org_server import OrgServerError, create_org_app
+
+    why = network_refusal(host, behind_tls_proxy)
+    if why:
+        console.print(f"❌ [red]{escape(why)}[/red]")
+        raise typer.Exit(1)
+    try:
+        app = create_org_app(directory, admin_key=os.environ.get("ANNONA_ORG_ADMIN_KEY", ""))
+    except OrgServerError as exc:
+        console.print(f"❌ [red]{escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"🏢 Annona org server on {escape(host)}:{port} serving {directory}")
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
 def register(app: typer.Typer) -> None:
     """Attach the perimeter commands to the main CLI.
 
@@ -747,6 +805,8 @@ def register(app: typer.Typer) -> None:
     imported by tests without a Typer app existing.
     """
     app.add_typer(policy_app)
+    app.add_typer(gateway_app)
+    app.add_typer(org_app)
     app.command("substrates")(substrates)
     app.command("skills")(skills)
     app.command("skills-install")(skills_install)

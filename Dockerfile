@@ -78,7 +78,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
     AKAION_BRAIN_DIR=/home/annona/vault \
     # Inside a container, loopback means "reachable by nothing". This is set by
     # the image and never by a default, so a laptop install stays on loopback.
-    ANNONA_BIND=0.0.0.0
+    # ANNONA_BIND_CONTAINER says the port is published on the host's loopback
+    # (see docker-compose.yml); without it a non-loopback bind is refused.
+    ANNONA_BIND=0.0.0.0 \
+    ANNONA_BIND_CONTAINER=1
 
 # Created here, owned here. A named volume mounted on a path that does not exist
 # in the image is created root-owned, and an unprivileged daemon then cannot
