@@ -1,0 +1,78 @@
+# Annona — Codex for a team. Copy to ~/.annona/policy.yaml (or
+# $ANNONA_HOME/policy.yaml on the shared machine), then: annona policy validate
+#
+# Same stance as examples/claude-code: code goes to OpenAI; what is listed here
+# stays in, on the local model. How to point Codex here: docs/reference/codex.md
+#
+# Three things to edit, marked EDIT.
+
+version: 1
+default: deny
+
+classes:
+  restricted:
+    paths:
+      - /**/.env
+      - /**/.env.*
+      - /**/*service-account*.json
+      - ~/.ssh/**
+      - ~/.aws/**
+      # EDIT 1 — the folders that hold client or personnel material.
+      - /**/clienti/**
+    patterns:
+      - '[A-Z]{6}\d{2}[A-Z]\d{2}[A-Z]\d{3}[A-Z]'          # codice fiscale
+      - '\bIT\d{2}[A-Z]\d{10}[0-9A-Z]{12}\b'               # IBAN
+      - '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+      - '\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}'                # provider keys
+      # EDIT 2 — names that must never leave: client codenames, order numbers.
+  internal: {}
+  public:
+    default: true
+
+substrates:
+  - id: local-gpu
+    kind: ollama
+    endpoint: http://localhost:11434
+    model: qwen2.5:14b            # EDIT 3 — the model this machine actually runs
+    jurisdiction: on-prem
+    max_class: restricted
+    tools: true
+    context_window: 32768
+    quality: 60
+    probe: true
+  - id: openai
+    kind: openai
+    # Codex's requests cross to <endpoint>/responses byte for byte. model is
+    # used only when a redacted copy is sent instead of the original.
+    endpoint: https://api.openai.com/v1
+    model: gpt-5-codex
+    # The key: the variable named by api_key_env (default OPENAI_API_KEY) where
+    # Annona runs, if set — one company key for everyone. If it is not set, each
+    # developer's own key (Codex's env_key) is forwarded as it is.
+    # api_key_env: TEAM_OPENAI_KEY
+    jurisdiction: us
+    max_class: public
+    quality: 95
+
+rules:
+  - id: R-riservato
+    match: {class: restricted}
+    allow: [local-gpu]
+    on_unavailable: hold
+  - id: R-interno
+    match: {class: internal}
+    allow: [local-gpu]
+    on_unavailable: hold
+  - id: R-codice
+    match: {class: public}
+    allow: [openai]
+    prefer: quality
+
+# On a shared machine, say who is asking: Codex sends the two headers from its
+# provider block (http_headers / env_http_headers).
+# identity:
+#   required: true
+#   providers:
+#     - kind: proxy
+#       email_header: X-Forwarded-Email
+#       secret_env: ANNONA_PROXY_SECRET

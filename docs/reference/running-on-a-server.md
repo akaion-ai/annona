@@ -92,10 +92,15 @@ at start, loudly, instead of quietly enforcing less.
 ## Reaching it from another machine
 
 The port binds to loopback on purpose: `127.0.0.1:7070`. Anything that can
-reach it has the operator's access, because **there is no per-user identity
-yet** — see `docs/design/shared-context.md`. On a shared DGX that is the fact to
-plan around: put it behind a tunnel or an authenticating reverse proxy, one
-instance per person, until subject identity lands.
+reach it has the operator's access: the daemon's local API has no per-user
+identity — see `docs/design/shared-context.md`. Keep it on loopback, one
+instance per person.
+
+To share one Annona between several people, run `annona gateway serve`
+instead: it serves only the model gateway (`/v1/`), refuses to start without
+an identity provider that cannot be spoofed (a `jwt` provider, or `proxy` with
+its secret set), keeps each person's working set separate, and binds beyond
+loopback only with `--behind-tls-proxy`. See `deploy/org/README.md`.
 
 `annona pair` authorises a *remote origin* with a token. That is authorisation,
 not identity: it says which app may use this machine, not which person may see

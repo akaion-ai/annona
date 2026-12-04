@@ -6,6 +6,41 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- **One gateway for the whole office.** `annona gateway serve --host --port
+  [--behind-tls-proxy]` serves only the gateway (everything under `/v1/`) and
+  `/health`; the local UI and the tools that read files are not exposed. It
+  refuses to start, and answers 503 if the policy later changes, unless
+  `identity.required` is true with a provider the network cannot forge (`jwt`,
+  or `proxy` with its secret set). Beyond loopback it also needs
+  `--behind-tls-proxy`: TLS is terminated by a reverse proxy in front.
+
+- **The organisation's own policy and report server.** `annona org serve <dir>`
+  serves `GET /api/v1/annona/policy` (ETag, 304, 403, 404) and
+  `POST /api/v1/annona/reports` like akaion.com, so `annona policy pull` and
+  `annona report --push` work against it unchanged. Keys in `keys.yaml`,
+  policies in `policies/<org>.yaml` (validated at start, never served invalid),
+  reports on disk per org and machine, and a summary per org behind
+  `ANNONA_ORG_ADMIN_KEY`.
+
+- **Codex through the perimeter.** The gateway serves OpenAI's Responses API
+  on `POST /v1/responses`, the protocol Codex CLI speaks, with the same
+  pipeline as `/v1/messages`: identity, classification, a sticky working set
+  per Codex conversation (`session-id` header or `prompt_cache_key`), rules,
+  `max_class`, hold and ledger. Public work crosses byte for byte to a
+  `kind: openai` substrate (company key if set, otherwise the developer's own;
+  never a company identity token); restricted work is answered by the local
+  model in the Responses format, streaming and `apply_patch` included.
+  Configuration in `docs/reference/codex.md`, a policy to copy in
+  `examples/codex/policy.yaml`. `/v1/chat/completions` is not served.
+
+### Changed
+
+- **`ANNONA_BIND` beyond loopback no longer exposes the local API.** The daemon
+  refuses to start unless `ANNONA_BIND_CONTAINER=1` (set by the image, whose
+  port is published on the host's loopback). For a shared endpoint use
+  `annona gateway serve`.
 ## [0.1.5] — 2026-12-03
 
 ### Added

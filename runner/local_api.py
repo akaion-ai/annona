@@ -46,6 +46,7 @@ from runner.services.host import sample as sample_host
 from .auth import AuthManager
 from .brain.manager import BrainManager
 from .brain.models import Note
+from .central_gateway import is_loopback
 from .gateway_api import gateway_router
 from .kernel_api import kernel_router
 from .link import read_inbox
@@ -401,6 +402,17 @@ class LocalAPIServer:
         self._server: Optional[uvicorn.Server] = None
 
     def start(self):
+        # The full local API (the window, the tools that read files) is for the
+        # person at this machine. Beyond loopback it is served only inside a
+        # container whose port the host publishes on its own loopback
+        # (ANNONA_BIND_CONTAINER=1, set by the image); an office-wide endpoint
+        # is `annona gateway serve`, which serves the gateway and nothing else.
+        if not is_loopback(self.host) and os.getenv("ANNONA_BIND_CONTAINER") != "1":
+            raise RuntimeError(
+                f"refusing to serve the local API on {self.host}: it reads this machine's "
+                "files. For a shared gateway use `annona gateway serve`; inside a container "
+                "set ANNONA_BIND_CONTAINER=1 and publish the port on the host's loopback"
+            )
         app = create_app(
             self.brain,
             self.sync,

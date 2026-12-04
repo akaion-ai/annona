@@ -33,6 +33,7 @@ services:
       AKAION_BRAIN_DIR: /home/annona/vault
       AKAION_LOG_LEVEL: ${AKAION_LOG_LEVEL:-INFO}
       ANNONA_BIND: 0.0.0.0
+      ANNONA_BIND_CONTAINER: "1"
     volumes:
       # The policy, the ledger and the vault are the customer's. They live on
       # volumes so they survive an image upgrade and can be backed up without
