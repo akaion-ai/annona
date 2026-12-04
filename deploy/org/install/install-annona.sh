@@ -14,7 +14,7 @@ ORG=""
 EMAIL=""
 KEY=""
 SERVER="https://api.website.prod.akaion.com/api/v1"
-SPEC="annona[formats,anthropic]>=0.1.5"
+SPEC="annona[formats,anthropic,google]>=0.1.5"
 MODEL=""
 UNINSTALL=0
 while [[ $# -gt 0 ]]; do
@@ -113,6 +113,8 @@ cat > "$PLIST" <<EOF
 </dict></plist>
 EOF
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+# bootout ritorna prima che il servizio sia sceso: un bootstrap subito dopo da' «5: Input/output error».
+for _ in {1..20}; do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 0.5; done
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 step "Comando claude-annona"
