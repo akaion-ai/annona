@@ -6,6 +6,8 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+## [0.1.6] — 2026-12-04
+
 ### Added
 
 - **One gateway for the whole office.** `annona gateway serve --host --port
